@@ -370,7 +370,12 @@ function logTelemetry(eventType, payload) {
   const evt = { event: eventType, timestamp: new Date().toISOString(), ...payload };
   censusEvents.push(evt);
   try {
-    let saved = JSON.parse(localStorage.getItem('noca_census') || '[]');
+    let saved = [];
+    try { 
+        let item = localStorage.getItem('noca_census');
+        if (item) saved = JSON.parse(item); 
+    } catch(e) {}
+    if (!Array.isArray(saved)) saved = [];
     saved.push(evt);
     localStorage.setItem('noca_census', JSON.stringify(saved));
   } catch(e) {}
@@ -414,13 +419,23 @@ function generateBarChart(title, dataObj, colorHex) {
 
 function renderDashboard() {
   let events = [];
-  try { events = JSON.parse(localStorage.getItem('noca_census') || '[]'); } catch(e) {}
+  try { 
+      let ls = JSON.parse(localStorage.getItem('noca_census') || '[]'); 
+      if (Array.isArray(ls)) events = ls;
+  } catch(e) {}
+  
+  // Merge with in-memory session data (fixes issue when localStorage is blocked)
+  censusEvents.forEach(sessionEvent => {
+      if (!events.find(e => e.timestamp === sessionEvent.timestamp && e.event === sessionEvent.event)) {
+          events.push(sessionEvent);
+      }
+  });
   
   // Auto-clear dummy data if real data exists
   let hasReal = events.some(e => !e.isDummy);
   if (hasReal) {
       events = events.filter(e => !e.isDummy);
-      localStorage.setItem('noca_census', JSON.stringify(events));
+      try { localStorage.setItem('noca_census', JSON.stringify(events)); } catch(e) {}
   } else if (events.length === 0) {
       // Generate dummy data if empty
       for(let i=0; i<50; i++) {
@@ -441,7 +456,7 @@ function renderDashboard() {
               durationSeconds: 120 + i
           });
       }
-      localStorage.setItem('noca_census', JSON.stringify(events));
+      try { localStorage.setItem('noca_census', JSON.stringify(events)); } catch(e) {}
   }
   
   let starts = 0, comps = 0, totalDur = 0, durCount = 0;
@@ -470,19 +485,19 @@ function renderDashboard() {
       mapParity[p] = (mapParity[p]||0)+1;
       
       if(e.pregConditions && e.pregConditions !== 'Nil') {
-          e.pregConditions.split(',').forEach(c => mapNewCond[c.trim()] = (mapNewCond[c.trim()]||0)+1);
+          e.pregConditions.split(',').forEach(c => { if(c.trim() && c.trim() !== 'Tiada' && c.trim() !== 'None') mapNewCond[c.trim()] = (mapNewCond[c.trim()]||0)+1; });
       }
       if(e.chronicConditions && e.chronicConditions !== 'Nil') {
-          e.chronicConditions.split(',').forEach(c => mapChronCond[c.trim()] = (mapChronCond[c.trim()]||0)+1);
+          e.chronicConditions.split(',').forEach(c => { if(c.trim() && c.trim() !== 'Tiada' && c.trim() !== 'None') mapChronCond[c.trim()] = (mapChronCond[c.trim()]||0)+1; });
       }
-      if(e.mentalHealth && e.mentalHealth !== 'Nil' && e.mentalHealth !== 'No') {
-          e.mentalHealth.split(',').forEach(c => mapMental[c.trim()] = (mapMental[c.trim()]||0)+1);
+      if(e.mentalHealth && e.mentalHealth !== 'Nil' && e.mentalHealth !== 'No' && e.mentalHealth !== 'Tidak') {
+          e.mentalHealth.split(',').forEach(c => { if(c.trim() && c.trim() !== 'Tiada' && c.trim() !== 'None') mapMental[c.trim()] = (mapMental[c.trim()]||0)+1; });
       }
       if(e.allergies && e.allergies !== 'Nil') {
-          e.allergies.split(',').forEach(c => mapAllergy[c.trim()] = (mapAllergy[c.trim()]||0)+1);
+          e.allergies.split(',').forEach(c => { if(c.trim() && c.trim() !== 'Tiada' && c.trim() !== 'None') mapAllergy[c.trim()] = (mapAllergy[c.trim()]||0)+1; });
       }
-      if(e.familyPlanning && e.familyPlanning !== 'Nil' && e.familyPlanning !== 'No') {
-          e.familyPlanning.split(',').forEach(c => mapContra[c.trim()] = (mapContra[c.trim()]||0)+1);
+      if(e.familyPlanning && e.familyPlanning !== 'Nil' && e.familyPlanning !== 'No' && e.familyPlanning !== 'Tidak') {
+          e.familyPlanning.split(',').forEach(c => { if(c.trim() && c.trim() !== 'Tiada' && c.trim() !== 'None') mapContra[c.trim()] = (mapContra[c.trim()]||0)+1; });
       }
       if(e.gbsStatus === 'Yes') mapGBS['GBS Positive'] = (mapGBS['GBS Positive']||0)+1;
     }
@@ -593,6 +608,73 @@ function playSuccessSound() {
     o.start();
     o.stop(audioCtx.currentTime + 1.5);
   } catch(e) {}
+}
+
+function playHappySound() {
+    try {
+        if (!audioCtx) {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioCtx = new AudioContext();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        
+        // Fast, bright ascending chord (Tada! effect)
+        const notes = [
+            {f: 523.25, t: 0.0},  // C5
+            {f: 659.25, t: 0.1},  // E5
+            {f: 783.99, t: 0.2},  // G5
+            {f: 1046.50, t: 0.3}  // C6
+        ];
+
+        notes.forEach((note, i) => {
+            const o = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            o.connect(g);
+            g.connect(audioCtx.destination);
+            o.type = 'sine';
+            o.frequency.value = note.f;
+            
+            let start = audioCtx.currentTime + note.t;
+            // Last note rings out longer, others are short
+            let dur = (i === notes.length - 1) ? 1.5 : 0.2; 
+            
+            g.gain.setValueAtTime(0, start);
+            g.gain.linearRampToValueAtTime(0.2, start + 0.05);
+            g.gain.exponentialRampToValueAtTime(0.01, start + dur);
+            
+            o.start(start);
+            o.stop(start + dur);
+        });
+    } catch(e) {}
+}
+
+function playConfetti5Seconds() {
+    if (typeof confetti !== 'function') return;
+    var duration = 2.5 * 1000;
+    var end = Date.now() + duration;
+
+    (function frame() {
+      confetti({
+        particleCount: 5,
+        angle: 60,
+        spread: 55,
+        origin: { x: 0 },
+        colors: ['#fb7185', '#818cf8', '#60a5fa', '#34d399'],
+        zIndex: 9999999
+      });
+      confetti({
+        particleCount: 5,
+        angle: 120,
+        spread: 55,
+        origin: { x: 1 },
+        colors: ['#fb7185', '#818cf8', '#60a5fa', '#34d399'],
+        zIndex: 9999999
+      });
+
+      if (Date.now() < end) {
+        requestAnimationFrame(frame);
+      }
+    }());
 }
 
 function showToast(msg) {
@@ -837,6 +919,7 @@ const T = {
   ms: {
     hTitle: "👋 Hai Mommy!", hSub: "Mari periksa kesihatan ibu dan bayi 💕",
     langToggle: "🇬🇧 EN", btnNext: "Seterusnya →", btnStart: "Mari mulakan →", btnBack: "← Kembali", btnYes: "Ya", btnNo: "Tidak",
+    toastHalfway: "🌟 Anda dah separuh jalan! Teruskan usaha yang baik!",
     pLabels: ["Mula","Nama","IC/Pasport","Umur & Kahwin","Bangsa","Agama","Lokasi & Negeri","Ukuran","Sejarah Kandungan","Tarikh Penentuan","Tarikh Scan","Haid","Perancang","Penyakit Hamil","Masuk Wad","Penyakit Kronik","Pembedahan","Kesihatan Mental","Alahan Makanan","Alahan Ubat","Darah","Rhesus","Ujian HIV","Hepatitis","Sifilis","GBS","MGTT","Ubat","Keluarga","Gaya Hidup Isteri", "Maklumat Suami", "Simptom", "Gerak Bayi", "Risiko VTE", "Siap!"],
     sAbout: "👤 Tentang Anda", sClinic: "🏥 Lokasi & Maklumat Klinik", sMeasure: "📏 Ukuran",
     sPreg: "📅 Kehamilan Anda", sSymp: "🩺 Simptom Semasa", sBlood: "🩸 Ujian Darah",
@@ -888,6 +971,7 @@ const T = {
     
     s15q: "Pernah dijangkiti GBS pada KEHAMILAN INI?", s15prevQ: "Pernah dijangkiti GBS pada KEHAMILAN LEPAS?",
     sMgttQ: "Adakah anda telah minum air gula (MGTT)?",
+    btnNotDone: "Tidak buat",
     
     s16q: "Ada alahan makanan?", foodList: ["Makanan laut", "Kacang", "Telur", "Tiada"],
     s17q: "Ada alahan ubat?", medListAllergy: ["Penicillin", "NSAIDs", "Tiada"],
@@ -928,6 +1012,7 @@ const T = {
   en: {
     hTitle: "👋 Hello Mommy!", hSub: "Let's check on you and baby 💕",
     langToggle: "🇲🇾 BM", btnNext: "Next →", btnStart: "Let's start →", btnBack: "← Back", btnYes: "Yes", btnNo: "No",
+    toastHalfway: "🌟 You're halfway there! Keep up the good work!",
     pLabels: ["Welcome","Name","IC/Passport","Age & Marriage","Race","Religion","Location & State","Measurements","Birth History","Dates","Scan Date","Periods","Birth Control","Current Illness","Admissions","Health History","Surgery","Mental Health","Food Allergies","Med Allergies","Blood","Rhesus","HIV","Hepatitis","Syphilis","GBS","MGTT","Medicine","Family Health","Lifestyle","Husband Info","Symptoms","Fetal Move","VTE Risk","Summary"],
     sAbout: "👤 About You", sClinic: "🏥 Location & Clinic", sMeasure: "📏 Measurements",
     sPreg: "📅 Your Pregnancy", sSymp: "🩺 Current Symptoms", sBlood: "🩸 Blood & Tests",
@@ -979,6 +1064,7 @@ const T = {
     
     s15q: "Current Pregnancy GBS?", s15prevQ: "Previous Pregnancy GBS?",
     sMgttQ: "Done the MGTT (glucose test)?",
+    btnNotDone: "Not done",
     
     s16q: "Food allergies?", foodList: ["Seafood", "Peanuts", "Eggs", "None"],
     s17q: "Medicine allergies?", medListAllergy: ["Penicillin", "NSAIDs", "None"],
@@ -1057,6 +1143,7 @@ function txArr(arr) { return (!Array.isArray(arr)) ? arr : arr.map(v => txVal(v)
 let cur = 0;
 let TOTAL = 0;
 let stepsArr = []; 
+let halfwayShown = false;
 
 const D = {
   name:'', icPassport:'', age:'', ageAuto: false, marriedYear:'', marriedAge:'', marriageCount:'1', prevMarriageYear:'', race:'', raceCountry:'', religion:'', maritalStatus:'', stablePartner:'',
@@ -1685,7 +1772,7 @@ function renderCurrAdmitList() {
         let isChked = (r.reasons||[]).includes(c) ? 'checked' : '';
         html += `<div class="ci ${isChked}" style="padding:10px; font-size:13px;" onclick="handleAdmitReasonClick(this, '${c}', ${i})"><div class="cd" style="width:18px;height:18px;">✓</div>${c}</div>`;
      });
-     html += `</div><input type="text" class="big-input" placeholder="${L.placeholderOther}" style="margin-top:8px;" value="${r.otherReason||''}" oninput="D.currAdmitList[${i}].otherReason=this.value"></div>`;
+     html += `</div><input type="text" class="big-input optional" placeholder="${L.placeholderOther}" style="margin-top:8px;" value="${r.otherReason||''}" oninput="D.currAdmitList[${i}].otherReason=this.value"></div>`;
   });
   wrap.innerHTML = html;
 }
@@ -1735,7 +1822,7 @@ function buildS22(L) {
     }
     html += `</div>`;
   });
-  html += `</div><input class="big-input" type="text" id="surgDetails" placeholder="${L.placeholderOther}" oninput="D.surgDetails=this.value" value="${D.surgDetails||''}" style="margin-top:16px;"></div>`;
+  html += `</div><input class="big-input optional" type="text" id="surgDetails" placeholder="${L.placeholderOther}" oninput="D.surgDetails=this.value" value="${D.surgDetails||''}" style="margin-top:16px;"></div>`;
   return card(L.sSurg,'🏥',L.s22q,'', html); 
 }
 
@@ -1744,7 +1831,7 @@ function buildS19(L) {
     ${optBtn(L.btnYes, 'Yes', 'psychYN', false, 'show')} ${optBtn(L.btnNo, 'No', 'psychYN', true, 'hide')} 
     <div class="reveal ${D.psychYN==='Yes'?'show':''}" id="psychYNRev"> 
       <div class="check-grid" style="grid-template-columns:1fr 1fr">${L.psychList.map(p=>`<div class="ci ${D.psychDxList.indexOf(p)!==-1?'checked':''}" onclick="toggleCheckExclusive(this,'psychDxList','${p}',['Tiada','None'])"><div class="cd">✓</div>${p}</div>`).join('')}</div>
-      <input class="big-input" type="text" id="psychOthers" placeholder="${L.placeholderOther}" style="margin-top:12px" oninput="D.psychOthers=this.value" value="${D.psychOthers || ''}"> 
+      <input class="big-input optional" type="text" id="psychOthers" placeholder="${L.placeholderOther}" style="margin-top:12px" oninput="D.psychOthers=this.value" value="${D.psychOthers || ''}"> 
       <span class="mini-lbl" style="margin-top:16px;">${L.lblDxYear}</span><input class="big-input" type="number" id="psychYear" oninput="D.psychYear=this.value" value="${D.psychYear || ''}">
       <span class="mini-lbl" style="margin-top:16px;">${L.lblFupWhere}</span><input class="big-input" type="text" id="psychFollowUp" oninput="D.psychFollowUp=this.value" value="${D.psychFollowUp || ''}">
     </div> `); 
@@ -1752,11 +1839,11 @@ function buildS19(L) {
 
 function buildS16(L) { 
   let sympHTML = `<span class="mini-lbl">${L.lblAllergySymp}</span><div class="check-grid" style="grid-template-columns:1fr 1fr; margin-bottom:12px;">` + L.sympList.map(s=>`<div class="ci ${D.foodAllergySymp.indexOf(s)!==-1?'checked':''}" style="padding:10px; font-size:13px;" onclick="toggleCheckExclusive(this,'foodAllergySymp','${s}',['Tiada','None'])"><div class="cd" style="width:18px;height:18px;">✓</div>${s}</div>`).join('') + `</div>`;
-  return card(L.sAllergy,'🥜',L.s16q,'', ` ${optBtn(L.btnYes, 'Yes', 'foodAllergyYN', false, 'show')} ${optBtn(L.btnNo, 'No', 'foodAllergyYN', true, 'hide')} <div class="reveal ${D.foodAllergyYN==='Yes'?'show':''}" id="foodAllergyYNRev"> <div class="check-grid" style="grid-template-columns:1fr 1fr;">${L.foodList.map(m=>`<div class="ci ${D.foodAllergyList.indexOf(m)!==-1?'checked':''}" onclick="toggleCheckExclusive(this,'foodAllergyList','${m}',['Tiada','None'])"><div class="cd">✓</div>${m}</div>`).join('')}</div><input class="big-input" type="text" id="foodAllergyOther" placeholder="${L.placeholderOther}" oninput="D.foodAllergyOther=this.value" value="${D.foodAllergyOther || ''}" style="margin-top:16px; margin-bottom:16px;"> ${sympHTML} </div>`); 
+  return card(L.sAllergy,'🥜',L.s16q,'', ` ${optBtn(L.btnYes, 'Yes', 'foodAllergyYN', false, 'show')} ${optBtn(L.btnNo, 'No', 'foodAllergyYN', true, 'hide')} <div class="reveal ${D.foodAllergyYN==='Yes'?'show':''}" id="foodAllergyYNRev"> <div class="check-grid" style="grid-template-columns:1fr 1fr;">${L.foodList.map(m=>`<div class="ci ${D.foodAllergyList.indexOf(m)!==-1?'checked':''}" onclick="toggleCheckExclusive(this,'foodAllergyList','${m}',['Tiada','None'])"><div class="cd">✓</div>${m}</div>`).join('')}</div><input class="big-input optional" type="text" id="foodAllergyOther" placeholder="${L.placeholderOther}" oninput="D.foodAllergyOther=this.value" value="${D.foodAllergyOther || ''}" style="margin-top:16px; margin-bottom:16px;"> ${sympHTML} </div>`); 
 }
 function buildS17(L) { 
   let sympHTML = `<span class="mini-lbl">${L.lblAllergySymp}</span><div class="check-grid" style="grid-template-columns:1fr 1fr; margin-bottom:12px;">` + L.sympList.map(s=>`<div class="ci ${D.medAllergySymp.indexOf(s)!==-1?'checked':''}" style="padding:10px; font-size:13px;" onclick="toggleCheckExclusive(this,'medAllergySymp','${s}',['Tiada','None'])"><div class="cd" style="width:18px;height:18px;">✓</div>${s}</div>`).join('') + `</div>`;
-  return card(L.sAllergy,'💊',L.s17q,'', ` ${optBtn(L.btnYes, 'Yes', 'medAllergyYN', false, 'show')} ${optBtn(L.btnNo, 'No', 'medAllergyYN', true, 'hide')} <div class="reveal ${D.medAllergyYN==='Yes'?'show':''}" id="medAllergyYNRev"> <div class="check-grid" style="grid-template-columns:1fr;">${L.medListAllergy.map(m=>`<div class="ci ${D.medAllergyList.indexOf(m)!==-1?'checked':''}" onclick="toggleCheckExclusive(this,'medAllergyList','${m}',['Tiada','None'])"><div class="cd">✓</div>${m}</div>`).join('')}</div><input class="big-input" type="text" id="medAllergyOther" placeholder="${L.placeholderOther}" oninput="D.medAllergyOther=this.value" value="${D.medAllergyOther || ''}" style="margin-top:16px; margin-bottom:16px;"> ${sympHTML} </div>`); 
+  return card(L.sAllergy,'💊',L.s17q,'', ` ${optBtn(L.btnYes, 'Yes', 'medAllergyYN', false, 'show')} ${optBtn(L.btnNo, 'No', 'medAllergyYN', true, 'hide')} <div class="reveal ${D.medAllergyYN==='Yes'?'show':''}" id="medAllergyYNRev"> <div class="check-grid" style="grid-template-columns:1fr;">${L.medListAllergy.map(m=>`<div class="ci ${D.medAllergyList.indexOf(m)!==-1?'checked':''}" onclick="toggleCheckExclusive(this,'medAllergyList','${m}',['Tiada','None'])"><div class="cd">✓</div>${m}</div>`).join('')}</div><input class="big-input optional" type="text" id="medAllergyOther" placeholder="${L.placeholderOther}" oninput="D.medAllergyOther=this.value" value="${D.medAllergyOther || ''}" style="margin-top:16px; margin-bottom:16px;"> ${sympHTML} </div>`); 
 }
 function buildS10(L) { return card(L.sBlood,'🩸',L.s10q,'', `<div class="grid2">${L.bgOpts.map(o=>{const[lbl,val]=o.split('|');return optBtn(lbl, val, 'bloodGroup', true);}).join('')}</div>`); }
 function buildS11(L) { return card(L.sBlood,'➕',L.s11q,'',` ${optBtn(L.s11pos, 'Positive', 'rhesus', true)} ${optBtn(L.s11neg, 'Negative', 'rhesus', true)} ${optBtn(L.s11unk, 'Unknown', 'rhesus', true)} `); }
@@ -1787,7 +1874,7 @@ function buildS15(L) {
 }
 function buildS_MGTT(L) { 
   return card('MGTT','🥤',L.sMgttQ,'',
-   `${optBtn(L.btnYes, 'Yes', 'mgttYN', false, 'show')} ${optBtn(L.btnNo, 'No', 'mgttYN', true, 'hide')}
+   `${optBtn(L.btnYes, 'Yes', 'mgttYN', false, 'show')} ${optBtn(L.btnNo, 'No', 'mgttYN', true, 'hide')} ${optBtn(L.btnNotDone, 'Not done', 'mgttYN', true, 'hide')}
     <div class="reveal ${D.mgttYN==='Yes'?'show':''}" id="mgttYNRev">
        <div style="background:white; border-radius:12px; padding:16px; margin-bottom:16px;">
           <h4 style="font-size:15px; font-weight:900; color:var(--purple); margin-bottom:12px;">${L.lblMgtt1}</h4>
@@ -1803,20 +1890,20 @@ function buildS_MGTT(L) {
        </div>
        <div style="background:white; border-radius:12px; padding:16px;">
           <h4 style="font-size:15px; font-weight:900; color:var(--purple); margin-bottom:12px;">${L.lblMgtt2}</h4>
-          <span class="mini-lbl" style="margin-top:0;">${L.pregWeeks}</span><input type="number" class="big-input" style="margin-bottom:12px;" oninput="D.mgtt2Wks=this.value" value="${D.mgtt2Wks}">
+          <span class="mini-lbl" style="margin-top:0;">${L.pregWeeks}</span><input type="number" class="big-input optional" style="margin-bottom:12px;" oninput="D.mgtt2Wks=this.value" value="${D.mgtt2Wks}">
           <div class="num-row">
-             <div class="num-group"><span class="nl">${L.lblFbs}</span><input type="number" step="0.1" class="big-input" oninput="D.mgtt2Fbs=this.value" value="${D.mgtt2Fbs}"></div>
-             <div class="num-group"><span class="nl">${L.lbl2hpp}</span><input type="number" step="0.1" class="big-input" oninput="D.mgtt2TwoHr=this.value" value="${D.mgtt2TwoHr}"></div>
+             <div class="num-group"><span class="nl">${L.lblFbs}</span><input type="number" step="0.1" class="big-input optional" oninput="D.mgtt2Fbs=this.value" value="${D.mgtt2Fbs}"></div>
+             <div class="num-group"><span class="nl">${L.lbl2hpp}</span><input type="number" step="0.1" class="big-input optional" oninput="D.mgtt2TwoHr=this.value" value="${D.mgtt2TwoHr}"></div>
           </div>
           <span class="mini-lbl">${L.lblResult}</span>
-          <select class="big-input" onchange="D.mgtt2Res=this.value">
+          <select class="big-input optional" onchange="D.mgtt2Res=this.value">
              <option value="">-</option><option value="Normal" ${D.mgtt2Res==='Normal'?'selected':''}>Normal</option><option value="Abnormal" ${D.mgtt2Res==='Abnormal'?'selected':''}>${L.lblAbnormal}</option>
           </select>
        </div>
     </div>`
   ); 
 }
-function buildS20(L) { return card(L.sMeds,'💊',L.s20q,'', '<div class="check-grid" style="grid-template-columns:1fr 1fr;">' + L.medList.map(m=>`<div class="ci ${D.medsList.indexOf(m)!==-1?'checked':''}" onclick="toggleCheckExclusive(this,'medsList','${m}',['Tiada','None'])"><div class="cd">✓</div>${m}</div>`).join('') + `</div><textarea class="big-input big-textarea" id="medications" style="margin-top:16px;" oninput="D.medications=this.value" placeholder="${L.placeholderOther}">${D.medications}</textarea>`); }
+function buildS20(L) { return card(L.sMeds,'💊',L.s20q,'', '<div class="check-grid" style="grid-template-columns:1fr 1fr;">' + L.medList.map(m=>`<div class="ci ${D.medsList.indexOf(m)!==-1?'checked':''}" onclick="toggleCheckExclusive(this,'medsList','${m}',['Tiada','None'])"><div class="cd">✓</div>${m}</div>`).join('') + `</div><textarea class="big-input big-textarea optional" id="medications" style="margin-top:16px;" oninput="D.medications=this.value" placeholder="${L.placeholderOther}">${D.medications}</textarea>`); }
 function buildS23(L) { 
     let cancerHtml = `<div class="reveal ${D.fhx.includes(L.fhx[2]) ? 'show' : ''}" id="fhxCancerRev">
         <span class="mini-lbl">${L.lblCancerTypes}</span>
@@ -1900,7 +1987,9 @@ function buildS32(L) {
   '<div style="display:flex; gap:10px; margin-bottom:18px;"><button type="button" class="act-btn" style="background:var(--teal-pale); color:var(--teal); box-shadow:var(--clay-btn-out);" onclick="triggerPrintSave()">' + L.sumSaveBtn + '</button></div>' +
   '<div class="qr-box"><div style="display:inline-block; background:var(--purple); color:white; font-size:12px; font-weight:900; padding:6px 16px; border-radius:20px; margin-bottom:10px;">⚡ MULTI-SCAN QR CODE</div><div style="color:var(--purple); font-size:20px; font-weight:900; margin-bottom:6px;">Kod QR Klinikal</div><div style="background:white; display:block; padding:14px; border-radius:20px; box-shadow:0 8px 24px rgba(139, 92, 246, 0.2);" id="qrContainer"></div></div>' +
   '<div class="clay-card" style="padding:22px 18px; margin-bottom:20px; text-align:left;" id="feedbackCard"><h3 style="font-size:18px; font-weight:900; color:var(--purple); margin-bottom:4px; text-align:center;">' + L.fbTitle + '</h3><div style="background:white; border-radius:18px; padding:14px; margin-bottom:14px;"><span class="mini-lbl" style="margin-top:0; color:var(--gray800);">' + L.fbEaseLabel + '</span><div class="star-rating" id="starRatingEase"><span onclick="setRatingEase(1)">★</span><span onclick="setRatingEase(2)">★</span><span onclick="setRatingEase(3)">★</span><span onclick="setRatingEase(4)">★</span><span class="active" onclick="setRatingEase(5)">★</span></div></div><div style="background:white; border-radius:18px; padding:14px; margin-bottom:14px;"><span class="mini-lbl" style="margin-top:0; color:var(--gray800);">' + L.fbDesignLabel + '</span><div class="star-rating" id="starRatingDesign"><span onclick="setRatingDesign(1)">★</span><span onclick="setRatingDesign(2)">★</span><span onclick="setRatingDesign(3)">★</span><span onclick="setRatingDesign(4)">★</span><span class="active" onclick="setRatingDesign(5)">★</span></div></div><input type="text" class="big-input" id="userFeedbackComment" placeholder="Komen (pilihan)..." style="font-size:13.5px; margin-bottom:12px; text-transform:none;"><button type="button" class="act-btn" style="background:var(--purple); color:white;" onclick="submitFeedback()">' + L.fbSubmit + '</button></div>' +
-  '<div class="clay-card" style="padding:16px; margin-bottom:20px; text-align:left;"><span class="mini-lbl" style="margin-top:0; color:var(--purple);">DRAF NOTA</span><textarea id="finalOutputText" class="big-input" style="height:320px; font-size:13px; line-height:1.6; margin-bottom:14px; padding:14px; text-transform:none;" oninput="updateQR()"></textarea><button type="button" class="act-btn" style="background:var(--blue-pale); color:var(--blue);" onclick="copyText()">' + L.sumCopyBtn + '</button></div><button type="button" class="act-btn" onclick="location.reload()">' + L.sumRestart + '</button>';
+  '<div class="clay-card" style="padding:16px; margin-bottom:20px; text-align:left;"><span class="mini-lbl" style="margin-top:0; color:var(--purple);">DRAF NOTA</span><textarea id="finalOutputText" class="big-input" style="height:320px; font-size:13px; line-height:1.6; margin-bottom:14px; padding:14px; text-transform:none;" oninput="updateQR()"></textarea><button type="button" class="act-btn" style="background:var(--blue-pale); color:var(--blue);" onclick="copyText()">' + L.sumCopyBtn + '</button></div>' +
+  '<button type="button" class="act-btn" style="background:white; color:var(--purple); border:2px solid var(--gray200); margin-bottom:14px;" onclick="openAdminDashboard()">📊 Buka Analitik</button>' +
+  '<button type="button" class="act-btn" onclick="location.reload()">' + L.sumRestart + '</button>';
 }
 
 function setRatingEase(r) { ratingEase = r; const stars = document.querySelectorAll('#starRatingEase span'); stars.forEach((s, idx) => { if (idx < r) s.classList.add('active'); else s.classList.remove('active'); }); }
@@ -1969,12 +2058,12 @@ function generateSplitSummaries() {
 
   let s1 = tc(D.name || '-') + "\n" + (D.icPassport ? D.icPassport.toUpperCase() : "IC No") + "\n\n" +
     (D.age || '-') + " " + displayRace + (relg ? " " + relg : "") + ", G" + G + " P" + delivCount + "+" + miscEctCount + " at " + (D.ga || '-') + " POA\n" +
-    "LMP: " + lmpFormatted + "    EDD: " + (D.edd || '-') + "\n";
+    "LMP: " + lmpFormatted + "   EDD: " + (D.edd || '-') + "\n";
   if (D.scanYN === 'Yes') s1 += "REDD Scan: " + (D.scanDate ? D.scanDate : '?') + "\n";
   s1 += "Menses: " + (txVal(D.menses) || '-') + "\nContraception: " + (D.contraYN === 'Yes' ? (txArr(D.contra).join(', ') || 'Yes') : (txVal(D.contraYN) || '-')) + "\n";
 
   let locStr = D.currentLocationType === 'Lain-lain' ? tc(D.currentLocationOther) : D.currentLocationType;
-  let s2 = "Booking KK: " + tc(D.bookingClinic || '-') + " at " + (D.bookingPOA || '-') + " wks\nBooking BP: " + (D.bookingBP || '-') + "    Hb: " + (D.bookingHb || '-') + "\nBooking Ht: " + (D.height ? D.height + 'cm' : '-') + "    Wt: " + (D.bookingWeight ? D.bookingWeight + 'kg' : '-') + " (BMI: " + (D.bmi || '-') + ")\nCurrent weight: " + (D.currentWeight ? D.currentWeight + 'kg' : '-') + "\nBlood group: " + (txVal(D.bloodGroup) || '-') + " " + (txVal(D.rhesus) || '-') + "\nHIV: " + (txVal(D.hiv) || '-') + ", HepB: " + (txVal(D.hepB) || '-') + ", VDRL: " + (txVal(D.vdrl) || '-') + "\nMGTT: " + (D.mgttYN === 'Yes' ? 'Done' : 'Not done') + "\n";
+  let s2 = "Booking KK: " + tc(D.bookingClinic || '-') + " at " + (D.bookingPOA || '-') + " wks\nBooking BP: " + (D.bookingBP || '-') + "   Hb: " + (D.bookingHb || '-') + "\nBooking Ht: " + (D.height ? D.height + 'cm' : '-') + "   Wt: " + (D.bookingWeight ? D.bookingWeight + 'kg' : '-') + " (BMI: " + (D.bmi || '-') + ")\nCurrent weight: " + (D.currentWeight ? D.currentWeight + 'kg' : '-') + "\nBlood group: " + (txVal(D.bloodGroup) || '-') + " " + (txVal(D.rhesus) || '-') + "\nHIV: " + (txVal(D.hiv) || '-') + ", HepB: " + (txVal(D.hepB) || '-') + ", VDRL: " + (txVal(D.vdrl) || '-') + "\nMGTT: " + (D.mgttYN === 'Yes' ? 'Done' : 'Not done') + "\n";
 
   let jobs = [];
   let wStr = lang === 'ms' ? 'Bekerja' : 'Working';
@@ -2257,6 +2346,7 @@ function validateCurrentStep() {
     let inputs = step.querySelectorAll('.big-input, .mf input, .mf select');
     for(let i=0; i<inputs.length; i++) {
         let inp = inputs[i];
+        if(inp.classList.contains('optional')) continue;
         if(inp.offsetWidth > 0 && inp.offsetHeight > 0) {
             if(inp.value.trim() === '') {
                 showToast(errMsg);
@@ -2355,6 +2445,11 @@ function updateUI() {
   document.getElementById('btnBack').textContent = L.btnBack; 
   document.getElementById('btnBack').style.display = cur===0 ? 'none' : ''; 
   document.getElementById('btnNext').style.display = cur===TOTAL-1 ? 'none' : ''; 
+  
+  if (pct >= 50 && !halfwayShown && cur > 0) {
+      showToast(L.toastHalfway);
+      halfwayShown = true;
+  }
 }
 
 function buildSummary() {
@@ -2419,9 +2514,9 @@ function buildSummary() {
       if(outArea) { outArea.value = generateSplitSummaries(); updateQR(); }
       
       if(typeof confetti === 'function') {
-         confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 }, colors: ['#fb7185', '#818cf8', '#60a5fa', '#34d399'] });
+         playConfetti5Seconds();
       }
-      playSuccessSound();
+      playHappySound();
       
   } catch(err) { console.log(err); }
 }
